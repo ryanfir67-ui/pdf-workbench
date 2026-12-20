@@ -1,5 +1,13 @@
 name = "pdf-workbench"
-compatibility_date = "2025-01-01"
+main = "src/api.js"
+compatibility_date = "2026-12-20"
 
 [assets]
-directory = "."
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[r2_buckets]]
+binding = "PDF_BUCKET"
+bucket_name = "pdf-storage"
