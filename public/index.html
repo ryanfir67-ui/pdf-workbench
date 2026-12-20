@@ -1125,11 +1125,3 @@ enableTools(false);
 </script>
 </body>
 </html>
-
-const worker = new Worker('./pdf-worker.js');
-const worker = new Worker('/pdf-worker.js');
-
-worker.onerror = (e) => {
-  console.error('Worker error:', e);
-  setStatus('Gagal memuat pdf-worker.js: ' + (e.message || 'cek path/file'));
-};
