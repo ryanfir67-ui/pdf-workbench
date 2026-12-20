@@ -1,14 +1,8 @@
 // ============================================================
-// public/worker.js — Browser Web Worker
-// Render PDF (pdf.js) + Edit PDF (pdf-lib) + overlay ops
+// public/pdf-worker.js — Browser Web Worker
 // ============================================================
+importScripts('./vendor/pdf.min.js', './vendor/pdf-lib.min.js');
 
-iimportScripts('./vendor/pdf.min.js', './vendor/pdf-lib.min.js');
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  new URL('./vendor/pdf.worker.min.js', self.location.href).href;
-);
-
-// Nested worker diarahkan ke file lokal satu origin (bukan CDN)
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   new URL('./vendor/pdf.worker.min.js', self.location.href).href;
 
@@ -35,11 +29,7 @@ function ensureOps(pageIndex) {
 
 function getPageOps(pageIndex) {
   const ops = pageOps.get(pageIndex) || { texts: [], images: [], redactions: [] };
-  return {
-    texts: ops.texts,
-    images: ops.images,
-    redactions: ops.redactions,
-  };
+  return { texts: ops.texts, images: ops.images, redactions: ops.redactions };
 }
 
 function serializeOpsMap() {
@@ -70,10 +60,7 @@ function postHistory() {
 
 function pushUndo() {
   if (!workingBytes) return;
-  undoStack.push({
-    bytes: workingBytes.slice(),
-    ops: serializeOpsMap(),
-  });
+  undoStack.push({ bytes: workingBytes.slice(), ops: serializeOpsMap() });
   if (undoStack.length > MAX_UNDO) undoStack.shift();
   redoStack = [];
   postHistory();
@@ -292,9 +279,7 @@ async function removeEmbeddedImages(pageIndex) {
           const obj = pdfLibDoc.context.lookup(ref);
           const dict = obj?.dict || obj?.dictionary;
           const subtype = dict?.get ? dict.get(PDFLib.PDFName.of('Subtype')) : null;
-          if (subtype === PDFLib.PDFName.of('Image')) {
-            keys.push(key);
-          }
+          if (subtype === PDFLib.PDFName.of('Image')) keys.push(key);
         }
         for (const key of keys) {
           xObjects.delete(key);
