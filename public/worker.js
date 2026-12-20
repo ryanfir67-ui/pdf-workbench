@@ -1,31 +1,29 @@
 // ============================================================
-// worker.js — PDF Editor Core (pdf.js + pdf-lib)
-// Semua parsing, render, edit PDF terjadi di worker ini
+// public/worker.js — Browser Web Worker
+// Render PDF (pdf.js) + Edit PDF (pdf-lib) + overlay ops
 // ============================================================
 
-// Memuat dependensi via CDN. Untuk mode offline, unduh kedua script
-// ke folder lokal dan ubah importScripts ke path relatif.
 importScripts(
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'
+  './vendor/pdf.min.js',
+  './vendor/pdf-lib.min.js'
 );
 
+// Nested worker diarahkan ke file lokal satu origin (bukan CDN)
 pdfjsLib.GlobalWorkerOptions.workerSrc =
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  new URL('./vendor/pdf.worker.min.js', self.location.href).href;
 
-// ---------- State ----------
-let pdfjsDoc = null;        // dokumen pdf.js (render + ekstraksi teks)
-let pdfLibDoc = null;       // dokumen pdf-lib (edit + ekspor)
-let originalBytes = null;   // salinan byte asli
+const MAX_UNDO = 15;
+
+let workingBytes = null;
+let pdfjsDoc = null;
+let pdfLibDoc = null;
 let pageCount = 0;
-
-// Rekaman operasi overlay per halaman
-// ops = { texts: [], images: [], redactions: [] }
 let pageOps = new Map();
+let undoStack = [];
+let redoStack = [];
 
-// ---------- Utilitas ----------
-function post(type, payload = {}) {
-  self.postMessage({ type, ...payload });
+function post(type, payload = {}, transfer = []) {
+  self.postMessage({ type, ...payload }, transfer);
 }
 
 function ensureOps(pageIndex) {
@@ -35,55 +33,126 @@ function ensureOps(pageIndex) {
   return pageOps.get(pageIndex);
 }
 
-// Konversi koordinat canvas ke koordinat PDF (origin kiri-bawah)
-function toPdfPoint(page, viewport, canvasX, canvasY) {
-  const { width, height } = page.getViewport({ scale: 1 });
-  const scale = viewport.scale;
+function getPageOps(pageIndex) {
+  const ops = pageOps.get(pageIndex) || { texts: [], images: [], redactions: [] };
   return {
-    x: canvasX / scale,
-    y: height - canvasY / scale,
-    pageWidth: width,
-    pageHeight: height,
+    texts: ops.texts,
+    images: ops.images,
+    redactions: ops.redactions,
   };
 }
 
-// ---------- Muat PDF ----------
-async function loadPdf(buffer) {
-  originalBytes = new Uint8Array(buffer).slice(); // simpan salinan asli
-
-  const loadingTask = pdfjsLib.getDocument({ data: originalBytes.slice() });
-  pdfjsDoc = await loadingTask.promise;
-  pageCount = pdfjsDoc.numPages;
-
-  pdfLibDoc = await PDFLib.PDFDocument.load(originalBytes.slice());
-  pageOps = new Map();
-
-  post('loaded', { pageCount });
+function serializeOpsMap() {
+  const arr = [];
+  for (const [k, v] of pageOps.entries()) {
+    arr.push([k, JSON.parse(JSON.stringify(v))]);
+  }
+  return arr;
 }
 
-// ---------- Render halaman ----------
-async function renderPage(pageIndex, scale) {
+function restoreOpsMap(arr) {
+  pageOps = new Map();
+  for (const [k, v] of arr || []) {
+    pageOps.set(k, {
+      texts: v.texts || [],
+      images: v.images || [],
+      redactions: v.redactions || [],
+    });
+  }
+}
+
+function postHistory() {
+  post('history-updated', {
+    canUndo: undoStack.length > 0,
+    canRedo: redoStack.length > 0,
+  });
+}
+
+function pushUndo() {
+  if (!workingBytes) return;
+  undoStack.push({
+    bytes: workingBytes.slice(),
+    ops: serializeOpsMap(),
+  });
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack = [];
+  postHistory();
+}
+
+async function reloadFromWorking() {
+  if (!workingBytes) throw new Error('workingBytes kosong');
+  pdfjsDoc = await pdfjsLib.getDocument({ data: workingBytes.slice() }).promise;
+  pdfLibDoc = await PDFLib.PDFDocument.load(workingBytes.slice());
+  pageCount = pdfLibDoc.getPageCount();
+}
+
+async function saveAndReload() {
+  const saved = await pdfLibDoc.save();
+  workingBytes = new Uint8Array(saved).slice();
+  await reloadFromWorking();
+}
+
+async function loadPdf(buffer) {
+  workingBytes = new Uint8Array(buffer).slice();
+  pageOps = new Map();
+  undoStack = [];
+  redoStack = [];
+  await reloadFromWorking();
+  post('loaded', { pageCount });
+  postHistory();
+}
+
+async function renderPage(pageIndex, scale = 1.5) {
+  if (!pdfjsDoc || pageIndex < 0 || pageIndex >= pageCount) return;
+
   const page = await pdfjsDoc.getPage(pageIndex + 1);
   const viewport = page.getViewport({ scale });
 
   const canvas = new OffscreenCanvas(
-    Math.floor(viewport.width),
-    Math.floor(viewport.height)
+    Math.max(1, Math.floor(viewport.width)),
+    Math.max(1, Math.floor(viewport.height))
   );
   const ctx = canvas.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
 
-  // Ekstrak item teks untuk layer klik teks di main thread
   const textContent = await page.getTextContent();
-  const textItems = textContent.items.map(item => ({
-    str: item.str,
-    transform: item.transform,       // [a,b,c,d,e,f]
-    width: item.width,
-    height: item.height,
-    fontName: item.fontName,
-  }));
+  const textItems = (textContent.items || [])
+    .filter(item => item.str && item.str.trim())
+    .map(item => {
+      const [a, b, c, d, e, f] = item.transform;
+      const fs = Math.hypot(a, b) || item.height || 12;
+      const th = Math.hypot(c, d) || fs;
+      const ux = [a / fs, b / fs];
+      const uy = [-b / fs, a / fs];
+      const tw = item.width > 0 ? item.width : fs * (item.str.length || 1) * 0.5;
 
-  const bitmap = canvas.transferToImageBitmap();
+      const p0 = { x: e, y: f };
+      const p1 = { x: e + ux[0] * tw, y: f + ux[1] * tw };
+      const p2 = { x: e + ux[0] * tw + uy[0] * th, y: f + ux[1] * tw + uy[1] * th };
+      const p3 = { x: e + uy[0] * th, y: f + uy[1] * th };
+
+      return {
+        str: item.str,
+        x: e,
+        y: f,
+        width: tw,
+        height: th,
+        fontSize: fs,
+        rotationDeg: Math.atan2(b, a) * 180 / Math.PI,
+        bbox: {
+          minX: Math.min(p0.x, p1.x, p2.x, p3.x),
+          minY: Math.min(p0.y, p1.y, p2.y, p3.y),
+          maxX: Math.max(p0.x, p1.x, p2.x, p3.x),
+          maxY: Math.max(p0.y, p1.y, p2.y, p3.y),
+        },
+        fontName: item.fontName || '',
+      };
+    });
+
+  const bitmap = canvas.transferToImageBitmap
+    ? canvas.transferToImageBitmap()
+    : await createImageBitmap(canvas);
+
   post('rendered', {
     pageIndex,
     bitmap,
@@ -93,182 +162,187 @@ async function renderPage(pageIndex, scale) {
     textItems,
     pageWidth: page.view[2],
     pageHeight: page.view[3],
+    viewportTransform: Array.from(viewport.transform),
+    rotation: viewport.rotation || 0,
+    ops: getPageOps(pageIndex),
   }, [bitmap]);
 }
 
-// ---------- Tambah overlay teks ----------
-function addTextOverlay(pageIndex, data) {
-  // data: { x, y, width, height, text, fontSize, color,
-  //         bold, originalText? }
-  const ops = ensureOps(pageIndex);
-  ops.texts.push(data);
-  post('ops-updated', { pageIndex, ops: serializeOps(ops) });
+function emitOps(pageIndex) {
+  post('ops-updated', {
+    pageIndex,
+    ops: getPageOps(pageIndex),
+    canUndo: undoStack.length > 0,
+    canRedo: redoStack.length > 0,
+  });
 }
 
-// Catat redaksi (menghapus teks asli via kotak putih)
+function addText(pageIndex, overlay) {
+  pushUndo();
+  ensureOps(pageIndex).texts.push(overlay);
+  emitOps(pageIndex);
+}
+
 function addRedaction(pageIndex, rect) {
-  // rect: { x, y, width, height } dalam koordinat PDF
+  pushUndo();
+  ensureOps(pageIndex).redactions.push(rect);
+  emitOps(pageIndex);
+}
+
+function addImage(pageIndex, image) {
+  pushUndo();
+  ensureOps(pageIndex).images.push(image);
+  emitOps(pageIndex);
+}
+
+function replaceText(pageIndex, rect, overlay) {
+  pushUndo();
   const ops = ensureOps(pageIndex);
   ops.redactions.push(rect);
-  post('ops-updated', { pageIndex, ops: serializeOps(ops) });
+  ops.texts.push(overlay);
+  emitOps(pageIndex);
 }
 
-// ---------- Tambah gambar ----------
-function addImageOverlay(pageIndex, data) {
-  // data: { x, y, width, height, dataUrl }
+function deleteOverlay(pageIndex, kind) {
+  if (!['texts', 'images', 'redactions'].includes(kind)) return;
   const ops = ensureOps(pageIndex);
-  ops.images.push(data);
-  post('ops-updated', { pageIndex, ops: serializeOps(ops) });
-}
-
-// ---------- Hapus gambar ----------
-async function removeImages(pageIndex, imageIndex = null) {
-  const page = pdfLibDoc.getPage(pageIndex);
-  const resources = page.node.Resources();
-  if (!resources) {
-    post('info', { message: 'Halaman ini tidak punya resource gambar' });
+  if (!ops[kind].length) {
+    post('info', { message: 'Tidak ada overlay untuk dihapus' });
     return;
   }
+  pushUndo();
+  ops[kind].pop();
+  emitOps(pageIndex);
+}
 
-  const xObjects = resources.lookup(PDFLib.PDFName.of('XObject'));
-  if (!xObjects || !xObjects.entries) {
-    post('info', { message: 'Objek gambar tidak ditemukan' });
+function clearOverlays(pageIndex) {
+  const ops = ensureOps(pageIndex);
+  if (!ops.texts.length && !ops.images.length && !ops.redactions.length) {
+    post('info', { message: 'Halaman ini tidak punya overlay' });
     return;
   }
-
-  let removed = 0;
-  const toDelete = [];
-
-  for (const [key, ref] of xObjects.entries()) {
-    const obj = pdfLibDoc.context.lookup(ref);
-    if (!obj) continue;
-    const subtype = obj.dictionary?.get(PDFLib.PDFName.of('Subtype'));
-    if (subtype === PDFLib.PDFName.of('Image')) {
-      if (imageIndex === null || removed === imageIndex) {
-        toDelete.push(ref);
-        removed++;
-        if (imageIndex !== null) break;
-      }
-    }
-  }
-
-  for (const ref of toDelete) {
-    try {
-      pdfLibDoc.context.delete(ref);
-    } catch (_) {
-      // XObject bersama mungkin gagal dihapus — fallback ke kotak putih
-      const rect = { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() };
-      ensureOps(pageIndex).redactions.push(rect);
-    }
-  }
-
-  post('images-removed', { pageIndex, removed });
-  await renderPage(pageIndex, 1.5);
+  pushUndo();
+  pageOps.set(pageIndex, { texts: [], images: [], redactions: [] });
+  emitOps(pageIndex);
 }
 
-// ---------- Operasi halaman: rotasi / hapus / sisipkan ----------
-function rotatePage(pageIndex, degrees) {
+async function rotatePage(pageIndex, delta) {
+  if (!pdfLibDoc || pageIndex < 0 || pageIndex >= pageCount) return;
+  pushUndo();
   const page = pdfLibDoc.getPage(pageIndex);
-  page.setRotation(PDFLib.degrees(degrees));
-  post('page-rotated', { pageIndex, degrees });
-  renderPage(pageIndex, 1.5);
+  const cur = page.getRotation().angle || 0;
+  page.setRotation(PDFLib.degrees(((cur + delta) % 360 + 360) % 360));
+  await saveAndReload();
+  post('structure-updated', { pageCount, pageIndex, reason: 'rotate' });
+  postHistory();
 }
 
-function deletePage(pageIndex) {
+async function deletePage(pageIndex) {
+  if (!pdfLibDoc || pageCount <= 1) {
+    post('error', { message: 'Minimal harus tersisa satu halaman' });
+    return;
+  }
+  pushUndo();
   pdfLibDoc.removePage(pageIndex);
-  pageOps.delete(pageIndex);
-  // Re-index operasi halaman berikutnya
+
   const newOps = new Map();
   for (const [k, v] of pageOps.entries()) {
     if (k < pageIndex) newOps.set(k, v);
-    else newOps.set(k - 1, v);
+    else if (k > pageIndex) newOps.set(k - 1, v);
   }
   pageOps = newOps;
-  pageCount = pdfLibDoc.getPageCount();
 
-  post('page-deleted', { pageIndex, pageCount });
+  await saveAndReload();
+  const nextIndex = Math.min(pageIndex, pageCount - 1);
+  post('structure-updated', { pageCount, pageIndex: nextIndex, reason: 'delete' });
+  postHistory();
 }
 
 async function insertBlankPage(afterIndex) {
-  const refPage = pdfLibDoc.getPage(afterIndex);
-  const newPage = pdfLibDoc.insertPage(afterIndex + 1, [refPage.getWidth(), refPage.getHeight()]);
-  pageCount = pdfLibDoc.getPageCount();
-  post('page-inserted', { afterIndex, pageCount });
+  if (!pdfLibDoc) return;
+  pushUndo();
+  const ref = pdfLibDoc.getPage(afterIndex);
+  pdfLibDoc.insertPage(afterIndex + 1, [ref.getWidth(), ref.getHeight()]);
+
+  const newOps = new Map();
+  for (const [k, v] of pageOps.entries()) {
+    if (k <= afterIndex) newOps.set(k, v);
+    else newOps.set(k + 1, v);
+  }
+  pageOps = newOps;
+
+  await saveAndReload();
+  post('structure-updated', { pageCount, pageIndex: afterIndex + 1, reason: 'insert' });
+  postHistory();
 }
 
-// ---------- Ekspor PDF ----------
-async function exportPdf() {
-  // Muat ulang dari byte asli agar halaman yang tidak diubah tetap utuh
-  const doc = await PDFLib.PDFDocument.load(originalBytes.slice());
-  const helvetica = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+async function removeEmbeddedImages(pageIndex) {
+  if (!pdfLibDoc || pageIndex < 0 || pageIndex >= pageCount) return;
+  pushUndo();
 
-  for (const [pageIndex, ops] of pageOps.entries()) {
-    const page = doc.getPage(pageIndex);
-    const pageWidth = page.getWidth();
-    const pageHeight = page.getHeight();
-
-    // 1. Redaksi (kotak putih penutup)
-    for (const rect of ops.redactions) {
-      page.drawRectangle({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        color: PDFLib.rgb(1, 1, 1),
-        opacity: 1,
-      });
-    }
-
-    // 2. Gambar
-    for (const img of ops.images) {
-      try {
-        const bytes = dataUrlToUint8(img.dataUrl);
-        let image;
-        if (img.dataUrl.startsWith('data:image/png')) {
-          image = await doc.embedPng(bytes);
-        } else {
-          image = await doc.embedJpg(bytes);
+  let removed = 0;
+  try {
+    const page = pdfLibDoc.getPage(pageIndex);
+    const resources = page.node.Resources();
+    if (resources) {
+      const xObjects = resources.lookup(PDFLib.PDFName.of('XObject'));
+      if (xObjects && typeof xObjects.entries === 'function') {
+        const keys = [];
+        for (const [key, ref] of xObjects.entries()) {
+          const obj = pdfLibDoc.context.lookup(ref);
+          const dict = obj?.dict || obj?.dictionary;
+          const subtype = dict?.get ? dict.get(PDFLib.PDFName.of('Subtype')) : null;
+          if (subtype === PDFLib.PDFName.of('Image')) {
+            keys.push(key);
+          }
         }
-        page.drawImage(image, {
-          x: img.x,
-          y: img.y,
-          width: img.width,
-          height: img.height,
-        });
-      } catch (e) {
-        // Gagal satu gambar tidak menghentikan ekspor
+        for (const key of keys) {
+          xObjects.delete(key);
+          removed++;
+        }
       }
     }
-
-    // 3. Teks
-    for (const t of ops.texts) {
-      const font = t.bold
-        ? await doc.embedFont(PDFLib.StandardFonts.HelveticaBold)
-        : helvetica;
-      const text = t.text || '';
-      if (!text) continue;
-
-      const lines = text.split('\n');
-      let currentY = t.y;
-      for (const line of lines) {
-        page.drawText(line, {
-          x: t.x,
-          y: currentY,
-          size: t.fontSize || 12,
-          font,
-          color: hexToRgb(t.color || '#223b54'),
-          lineHeight: (t.fontSize || 12) * 1.3,
-        });
-        currentY -= (t.fontSize || 12) * 1.3;
-      }
-    }
+  } catch (e) {
+    post('error', { message: 'Gagal membaca resource gambar: ' + e.message });
+    undoStack.pop();
+    postHistory();
+    return;
   }
 
-  const bytes = await doc.save();
-  post('exported', { bytes: bytes.buffer }, [bytes.buffer]);
+  if (removed === 0) {
+    undoStack.pop();
+    postHistory();
+    post('info', { message: 'Tidak ada gambar XObject di halaman ini' });
+    return;
+  }
+
+  await saveAndReload();
+  post('images-removed', { pageIndex, removed, pageCount });
+  postHistory();
 }
 
-// ---------- Utilitas ----------
+async function undo() {
+  if (!undoStack.length) return;
+  redoStack.push({ bytes: workingBytes.slice(), ops: serializeOpsMap() });
+  const snap = undoStack.pop();
+  workingBytes = snap.bytes.slice();
+  restoreOpsMap(snap.ops);
+  await reloadFromWorking();
+  post('restored', { pageCount });
+  postHistory();
+}
+
+async function redo() {
+  if (!redoStack.length) return;
+  undoStack.push({ bytes: workingBytes.slice(), ops: serializeOpsMap() });
+  const snap = redoStack.pop();
+  workingBytes = snap.bytes.slice();
+  restoreOpsMap(snap.ops);
+  await reloadFromWorking();
+  post('restored', { pageCount });
+  postHistory();
+}
+
 function dataUrlToUint8(dataUrl) {
   const base64 = dataUrl.split(',')[1];
   const binary = atob(base64);
@@ -278,36 +352,129 @@ function dataUrlToUint8(dataUrl) {
 }
 
 function hexToRgb(hex) {
-  const n = parseInt(hex.replace('#', ''), 16);
+  const n = parseInt(String(hex || '#223b54').replace('#', ''), 16);
   return PDFLib.rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 }
 
-function serializeOps(ops) {
-  return {
-    texts: ops.texts,
-    images: ops.images.map(i => ({ ...i, dataUrl: undefined })), // hindari kirim string besar
-    redactions: ops.redactions,
-  };
+async function exportPdf(target) {
+  if (!workingBytes) {
+    post('error', { message: 'Belum ada PDF yang dimuat' });
+    return;
+  }
+
+  const doc = await PDFLib.PDFDocument.load(workingBytes.slice());
+  const fontCache = new Map();
+
+  async function getFont(bold, italic) {
+    const key = `${bold ? 'B' : ''}${italic ? 'I' : ''}` || 'R';
+    if (fontCache.has(key)) return fontCache.get(key);
+    let std = PDFLib.StandardFonts.Helvetica;
+    if (bold && italic) std = PDFLib.StandardFonts.HelveticaBoldOblique;
+    else if (bold) std = PDFLib.StandardFonts.HelveticaBold;
+    else if (italic) std = PDFLib.StandardFonts.HelveticaOblique;
+    const f = await doc.embedFont(std);
+    fontCache.set(key, f);
+    return f;
+  }
+
+  for (const [pageIndex, ops] of pageOps.entries()) {
+    if (pageIndex >= doc.getPageCount()) continue;
+    const page = doc.getPage(pageIndex);
+
+    for (const r of ops.redactions) {
+      page.drawRectangle({
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+        color: PDFLib.rgb(1, 1, 1),
+        opacity: 1,
+      });
+    }
+
+    for (const img of ops.images) {
+      try {
+        const bytes = dataUrlToUint8(img.dataUrl);
+        const embedded = img.dataUrl.startsWith('data:image/png')
+          ? await doc.embedPng(bytes)
+          : await doc.embedJpg(bytes);
+
+        const theta = (img.rotationDeg || 0) * Math.PI / 180;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        const w = img.width;
+        const h = img.height;
+
+        const dx = (w / 2) * cos - (h / 2) * sin;
+        const dy = (w / 2) * sin + (h / 2) * cos;
+
+        const drawX = img.centerX - dx;
+        const drawY = img.centerY - dy;
+
+        page.drawImage(embedded, {
+          x: drawX,
+          y: drawY,
+          width: w,
+          height: h,
+          rotate: PDFLib.degrees(img.rotationDeg || 0),
+        });
+      } catch (e) {
+        // lewati gambar rusak
+      }
+    }
+
+    for (const t of ops.texts) {
+      const text = t.text || '';
+      if (!text) continue;
+
+      const font = await getFont(!!t.bold, !!t.italic);
+      const fs = t.fontSize || 12;
+      const lineH = fs * 1.3;
+      const theta = (t.rotationDeg || 0) * Math.PI / 180;
+      const lines = text.split('\n');
+
+      for (let i = 0; i < lines.length; i++) {
+        const px = t.x + i * Math.sin(theta) * lineH;
+        const py = t.y - i * Math.cos(theta) * lineH;
+        page.drawText(lines[i], {
+          x: px,
+          y: py,
+          size: fs,
+          font,
+          color: hexToRgb(t.color || '#223b54'),
+          rotate: PDFLib.degrees(t.rotationDeg || 0),
+        });
+      }
+    }
+  }
+
+  const saved = await doc.save();
+  const bytes = new Uint8Array(saved).slice();
+  post('exported', { bytes: bytes.buffer, target: target || 'download' }, [bytes.buffer]);
 }
 
-// ---------- Router pesan ----------
 self.onmessage = async (e) => {
   const { type, ...data } = e.data;
   try {
     switch (type) {
-      case 'load':       await loadPdf(data.buffer); break;
-      case 'render':     await renderPage(data.pageIndex, data.scale); break;
-      case 'add-text':   addTextOverlay(data.pageIndex, data.overlay); break;
-      case 'redact':     addRedaction(data.pageIndex, data.rect); break;
-      case 'add-image':  addImageOverlay(data.pageIndex, data.image); break;
-      case 'remove-images': await removeImages(data.pageIndex, data.imageIndex); break;
-      case 'rotate':     rotatePage(data.pageIndex, data.degrees); break;
-      case 'delete-page': deletePage(data.pageIndex); break;
+      case 'load': await loadPdf(data.buffer); break;
+      case 'render': await renderPage(data.pageIndex, data.scale || 1.5); break;
+      case 'add-text': addText(data.pageIndex, data.overlay); break;
+      case 'add-redaction': addRedaction(data.pageIndex, data.rect); break;
+      case 'add-image': addImage(data.pageIndex, data.image); break;
+      case 'replace-text': replaceText(data.pageIndex, data.rect, data.overlay); break;
+      case 'delete-overlay': deleteOverlay(data.pageIndex, data.kind); break;
+      case 'clear-overlays': clearOverlays(data.pageIndex); break;
+      case 'rotate': await rotatePage(data.pageIndex, data.delta); break;
+      case 'delete-page': await deletePage(data.pageIndex); break;
       case 'insert-page': await insertBlankPage(data.afterIndex); break;
-      case 'export':     await exportPdf(); break;
+      case 'remove-embedded-images': await removeEmbeddedImages(data.pageIndex); break;
+      case 'undo': await undo(); break;
+      case 'redo': await redo(); break;
+      case 'export': await exportPdf(data.target); break;
       default: post('error', { message: `Perintah tidak dikenal: ${type}` });
     }
   } catch (err) {
-    post('error', { message: err.message, stack: err.stack });
+    post('error', { message: err.message || String(err), stack: err.stack });
   }
 };
