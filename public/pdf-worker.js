@@ -1,10 +1,33 @@
 // ============================================================
-// public/pdf-worker.js — Browser Web Worker
+// public/pdf-worker.js — Browser Web Worker (Full-Fix Single File)
+// Memuat pdf.js + pdf.worker + pdf-lib secara lokal dari /vendor/
 // ============================================================
-importScripts('./vendor/pdf.min.js', './vendor/pdf-lib.min.js');
 
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  new URL('./vendor/pdf.worker.min.js', self.location.href).href;
+importScripts(
+  './vendor/pdf.min.js',
+  './vendor/pdf.worker.min.js',
+  './vendor/pdf-lib.min.js'
+);
+
+// Daftarkan handler worker langsung ke globalThis.pdfjsWorker
+// agar PDF.js tidak perlu memuat fake worker via DOM/document.
+if (!self.pdfjsWorker) {
+  if (self['pdfjs-dist/build/pdf.worker']) {
+    self.pdfjsWorker = self['pdfjs-dist/build/pdf.worker'];
+  } else if (self.pdfjsWorker) {
+    // sudah terpasang oleh bundle
+  }
+}
+
+// Matikan nested Worker karena kita sudah berada di dalam Web Worker
+try {
+  self.Worker = undefined;
+} catch (_) {}
+
+// Arahkan workerSrc ke file lokal (hanya sebagai referensi)
+if (typeof pdfjsLib !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.js';
+}
 
 const MAX_UNDO = 15;
 
@@ -60,7 +83,10 @@ function postHistory() {
 
 function pushUndo() {
   if (!workingBytes) return;
-  undoStack.push({ bytes: workingBytes.slice(), ops: serializeOpsMap() });
+  undoStack.push({
+    bytes: workingBytes.slice(),
+    ops: serializeOpsMap(),
+  });
   if (undoStack.length > MAX_UNDO) undoStack.shift();
   redoStack = [];
   postHistory();
@@ -68,7 +94,14 @@ function pushUndo() {
 
 async function reloadFromWorking() {
   if (!workingBytes) throw new Error('workingBytes kosong');
-  pdfjsDoc = await pdfjsLib.getDocument({ data: workingBytes.slice() }).promise;
+
+  const loadingTask = pdfjsLib.getDocument({
+    data: workingBytes.slice(),
+    useWorkerFetch: false,
+    isEvalSupported: false,
+  });
+
+  pdfjsDoc = await loadingTask.promise;
   pdfLibDoc = await PDFLib.PDFDocument.load(workingBytes.slice());
   pageCount = pdfLibDoc.getPageCount();
 }
@@ -100,7 +133,11 @@ async function renderPage(pageIndex, scale = 1.5) {
     Math.max(1, Math.floor(viewport.height))
   );
   const ctx = canvas.getContext('2d');
-  await page.render({ canvasContext: ctx, viewport }).promise;
+
+  await page.render({
+    canvasContext: ctx,
+    viewport,
+  }).promise;
 
   const textContent = await page.getTextContent();
   const textItems = (textContent.items || [])
@@ -279,7 +316,9 @@ async function removeEmbeddedImages(pageIndex) {
           const obj = pdfLibDoc.context.lookup(ref);
           const dict = obj?.dict || obj?.dictionary;
           const subtype = dict?.get ? dict.get(PDFLib.PDFName.of('Subtype')) : null;
-          if (subtype === PDFLib.PDFName.of('Image')) keys.push(key);
+          if (subtype === PDFLib.PDFName.of('Image')) {
+            keys.push(key);
+          }
         }
         for (const key of keys) {
           xObjects.delete(key);
@@ -353,10 +392,12 @@ async function exportPdf(target) {
   async function getFont(bold, italic) {
     const key = `${bold ? 'B' : ''}${italic ? 'I' : ''}` || 'R';
     if (fontCache.has(key)) return fontCache.get(key);
+
     let std = PDFLib.StandardFonts.Helvetica;
     if (bold && italic) std = PDFLib.StandardFonts.HelveticaBoldOblique;
     else if (bold) std = PDFLib.StandardFonts.HelveticaBold;
     else if (italic) std = PDFLib.StandardFonts.HelveticaOblique;
+
     const f = await doc.embedFont(std);
     fontCache.set(key, f);
     return f;
@@ -404,7 +445,7 @@ async function exportPdf(target) {
           rotate: PDFLib.degrees(img.rotationDeg || 0),
         });
       } catch (e) {
-        // lewati gambar rusak
+        // Lewati gambar rusak, lanjutkan ekspor
       }
     }
 
@@ -438,26 +479,58 @@ async function exportPdf(target) {
   post('exported', { bytes: bytes.buffer, target: target || 'download' }, [bytes.buffer]);
 }
 
+// Router pesan utama worker (ditimpa di sini setelah importScripts selesai)
 self.onmessage = async (e) => {
   const { type, ...data } = e.data;
   try {
     switch (type) {
-      case 'load': await loadPdf(data.buffer); break;
-      case 'render': await renderPage(data.pageIndex, data.scale || 1.5); break;
-      case 'add-text': addText(data.pageIndex, data.overlay); break;
-      case 'add-redaction': addRedaction(data.pageIndex, data.rect); break;
-      case 'add-image': addImage(data.pageIndex, data.image); break;
-      case 'replace-text': replaceText(data.pageIndex, data.rect, data.overlay); break;
-      case 'delete-overlay': deleteOverlay(data.pageIndex, data.kind); break;
-      case 'clear-overlays': clearOverlays(data.pageIndex); break;
-      case 'rotate': await rotatePage(data.pageIndex, data.delta); break;
-      case 'delete-page': await deletePage(data.pageIndex); break;
-      case 'insert-page': await insertBlankPage(data.afterIndex); break;
-      case 'remove-embedded-images': await removeEmbeddedImages(data.pageIndex); break;
-      case 'undo': await undo(); break;
-      case 'redo': await redo(); break;
-      case 'export': await exportPdf(data.target); break;
-      default: post('error', { message: `Perintah tidak dikenal: ${type}` });
+      case 'load':
+        await loadPdf(data.buffer);
+        break;
+      case 'render':
+        await renderPage(data.pageIndex, data.scale || 1.5);
+        break;
+      case 'add-text':
+        addText(data.pageIndex, data.overlay);
+        break;
+      case 'add-redaction':
+        addRedaction(data.pageIndex, data.rect);
+        break;
+      case 'add-image':
+        addImage(data.pageIndex, data.image);
+        break;
+      case 'replace-text':
+        replaceText(data.pageIndex, data.rect, data.overlay);
+        break;
+      case 'delete-overlay':
+        deleteOverlay(data.pageIndex, data.kind);
+        break;
+      case 'clear-overlays':
+        clearOverlays(data.pageIndex);
+        break;
+      case 'rotate':
+        await rotatePage(data.pageIndex, data.delta);
+        break;
+      case 'delete-page':
+        await deletePage(data.pageIndex);
+        break;
+      case 'insert-page':
+        await insertBlankPage(data.afterIndex);
+        break;
+      case 'remove-embedded-images':
+        await removeEmbeddedImages(data.pageIndex);
+        break;
+      case 'undo':
+        await undo();
+        break;
+      case 'redo':
+        await redo();
+        break;
+      case 'export':
+        await exportPdf(data.target);
+        break;
+      default:
+        post('error', { message: `Perintah tidak dikenal: ${type}` });
     }
   } catch (err) {
     post('error', { message: err.message || String(err), stack: err.stack });
