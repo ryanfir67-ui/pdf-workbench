@@ -1125,3 +1125,8 @@ enableTools(false);
 </script>
 </body>
 </html>
+const worker = new Worker('./pdf-worker.js');
+worker.onerror = (e) => {
+  setStatus('Worker error: ' + (e.message || 'gagal memuat library PDF'));
+  console.error('Worker error:', e);
+};
