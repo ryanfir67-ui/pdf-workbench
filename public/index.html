@@ -15,6 +15,7 @@
     --text-secondary: #526171;
     --accent: #146bca;
     --accent-soft: #e8f1fb;
+    --danger: #c0392b;
     --radius: 6px;
     --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
@@ -28,6 +29,7 @@
     --text-secondary: #9db0c3;
     --accent: #5aa2e8;
     --accent-soft: #1a2d42;
+    --danger: #e74c3c;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -36,19 +38,21 @@
     color: var(--text);
     height: 100vh;
     display: grid;
-    grid-template-rows: 44px 1fr;
+    grid-template-rows: 44px 1fr 28px;
     overflow: hidden;
     font-size: 14px;
   }
 
+  /* ── Topbar ── */
   .topbar {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     padding: 0 12px;
     background: var(--bg-panel);
     border-bottom: 1px solid var(--border);
     overflow-x: auto;
+    white-space: nowrap;
   }
   .brand {
     font-weight: 700;
@@ -59,7 +63,7 @@
     white-space: nowrap;
   }
   .brand span { color: var(--text); font-weight: 400; }
-  .spacer { flex: 1; }
+  .spacer { flex: 1; min-width: 8px; }
   .btn {
     height: 30px;
     padding: 0 10px;
@@ -83,17 +87,20 @@
     color: #fff;
     font-weight: 600;
   }
+  .btn.primary:hover { filter: brightness(1.08); }
   .btn.ghost { border-color: transparent; background: transparent; }
   .btn.ghost:hover { background: var(--bg-panel-alt); }
   .btn:disabled { opacity: .4; pointer-events: none; }
   .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 
+  /* ── Main ── */
   .main {
     display: grid;
-    grid-template-columns: 140px 1fr 250px;
+    grid-template-columns: 140px 1fr 255px;
     min-height: 0;
   }
 
+  /* Rail halaman */
   .page-rail {
     background: var(--bg-panel-alt);
     border-right: 1px solid var(--border);
@@ -129,6 +136,7 @@
   }
   .thumb .thumb-label { font-weight: 600; font-size: 13px; }
 
+  /* Viewport */
   .viewport {
     background: var(--bg-canvas);
     overflow: auto;
@@ -186,6 +194,7 @@
     box-shadow: 0 2px 8px rgba(0,0,0,.12);
   }
 
+  /* Inspector */
   .inspector {
     background: var(--bg-panel);
     border-left: 1px solid var(--border);
@@ -221,10 +230,8 @@
   .divider { height: 1px; background: var(--border); margin: 4px 0; }
   .hint { font-size: 11px; color: var(--text-secondary); line-height: 1.5; margin-top: 6px; }
 
+  /* Statusbar */
   .statusbar {
-    position: fixed;
-    bottom: 0; left: 0; right: 0;
-    height: 28px;
     background: var(--bg-panel);
     border-top: 1px solid var(--border);
     display: flex;
@@ -245,6 +252,7 @@
     font-size: 12px;
   }
 
+  /* Empty state */
   .empty {
     display: flex;
     flex-direction: column;
@@ -254,10 +262,12 @@
     gap: 12px;
     color: var(--text-secondary);
     text-align: center;
+    padding: 20px;
   }
   .empty h2 { font-size: 20px; font-weight: 600; color: var(--text); }
-  .empty p { font-size: 13px; max-width: 360px; line-height: 1.6; }
+  .empty p { font-size: 13px; max-width: 380px; line-height: 1.6; }
 
+  /* Modal */
   .modal {
     display: none;
     position: fixed;
@@ -305,7 +315,7 @@
   .cloud-item .sub { font-size: 11px; color: var(--text-secondary); }
 
   @media (max-width: 900px) {
-    .main { grid-template-columns: 100px 1fr 0; }
+    .main { grid-template-columns: 96px 1fr 0; }
     .inspector { display: none; }
   }
 </style>
@@ -314,14 +324,14 @@
 
 <div class="topbar">
   <div class="brand">PDF<span>Workbench</span></div>
-  <button class="btn ghost" id="btnOpen">Buka</button>
-  <button class="btn ghost" id="btnExport" disabled>Ekspor</button>
-  <button class="btn ghost" id="btnSaveCloud" disabled>☁ Simpan ke Cloud</button>
-  <button class="btn ghost" id="btnLoadCloud">☁ Berkas Cloud</button>
+  <button class="btn ghost" id="btnOpen" title="Buka PDF">Buka</button>
+  <button class="btn ghost" id="btnExport" disabled title="Unduh PDF">Ekspor</button>
+  <button class="btn ghost" id="btnSaveCloud" disabled title="Simpan ke R2">☁ Simpan ke Cloud</button>
+  <button class="btn ghost" id="btnLoadCloud" title="Buka dari R2">☁ Berkas Cloud</button>
   <div class="spacer"></div>
-  <button class="btn ghost" id="btnToolSelect" disabled>Pilih</button>
-  <button class="btn ghost" id="btnToolText" disabled>Teks</button>
-  <button class="btn ghost" id="btnToolImage" disabled>Gambar</button>
+  <button class="btn ghost" id="btnToolSelect" disabled title="Mode pilih">Pilih</button>
+  <button class="btn ghost" id="btnToolText" disabled title="Edit / tambah teks">Teks</button>
+  <button class="btn ghost" id="btnToolImage" disabled title="Tambah gambar">Gambar</button>
   <button class="btn ghost" id="btnUndo" title="Undo" disabled>↶</button>
   <button class="btn ghost" id="btnRedo" title="Redo" disabled>↷</button>
   <button class="btn ghost" id="btnTheme" title="Ganti tema">◐</button>
@@ -333,7 +343,7 @@
   <section class="viewport" id="viewport">
     <div class="empty" id="emptyState">
       <h2>Buka sebuah PDF</h2>
-      <p>Semua edit berjalan lokal di browser Anda. Cloud R2 hanya dipakai saat Anda menekan Simpan/Buka Cloud.</p>
+      <p>Semua edit berjalan lokal di browser Anda. Cloud R2 hanya dipakai saat Anda menekan Simpan atau Buka dari Cloud.</p>
       <button class="btn primary" id="btnOpenEmpty">Pilih file</button>
     </div>
   </section>
@@ -350,8 +360,8 @@
         <input type="color" id="propColor" value="#223b54">
       </div>
       <div class="row">
-        <button class="btn" id="btnBold" style="flex:1">B</button>
-        <button class="btn" id="btnItalic" style="flex:1">I</button>
+        <button class="btn" id="btnBold" style="flex:1" title="Tebal">B</button>
+        <button class="btn" id="btnItalic" style="flex:1" title="Miring">I</button>
       </div>
     </div>
 
@@ -384,7 +394,7 @@
       <h3>Gambar asli di PDF</h3>
       <button class="btn" id="btnRemoveImages" style="width:100%;" disabled>Hapus gambar XObject halaman ini</button>
       <p class="hint">
-        Menghapus entri gambar XObject dari halaman ini. Jika gambar juga direferensi langsung oleh content stream, hasilnya bisa kosong/tertutup otomatis.
+        Menghapus entri gambar XObject dari halaman ini. Jika gambar direferensi langsung oleh content stream, hasilnya bisa tertutup otomatis.
       </p>
     </div>
   </aside>
@@ -407,14 +417,22 @@
     <span id="pageTotal">/ 0</span>
     <button class="btn ghost" id="btnNext" style="height:22px;padding:0 6px" disabled>›</button>
   </div>
-  <div class="spacer" style="flex:1"></div>
+  <div class="spacer"></div>
   <span id="statusText">Siap</span>
 </div>
 
 <input type="file" id="fileInput" accept="application/pdf" hidden>
 
 <script>
-const worker = new Worker('./pdf-worker.js');
+// ============================================================
+// INISIALISASI WORKER (Sudah ditambahkan di sini)
+// ============================================================
+const worker = new Worker('/pdf-worker.js');
+
+worker.onerror = (e) => {
+  console.error('Worker error:', e);
+  setStatus('Worker error: ' + (e.message || 'gagal memuat pdf-worker.js'));
+};
 
 const $ = id => document.getElementById(id);
 const viewport = $('viewport');
@@ -452,13 +470,17 @@ function enableTools(on) {
   [
     'btnExport', 'btnSaveCloud', 'btnToolSelect', 'btnToolText', 'btnToolImage',
     'btnPrev', 'btnNext', 'btnRotateL', 'btnRotateR', 'btnDeletePage',
-    'btnInsertPage', 'btnRemoveImages', 'btnDelLastText', 'btnDelLastImage',
-    'btnClearOverlays'
+    'btnInsertPage', 'btnRemoveImages'
   ].forEach(id => {
     const el = $(id);
     if (el) el.disabled = !on;
   });
   $('pageInput').disabled = !on;
+  if (!on) {
+    $('btnDelLastText').disabled = true;
+    $('btnDelLastImage').disabled = true;
+    $('btnClearOverlays').disabled = true;
+  }
 }
 
 function updateHistoryButtons(data) {
@@ -467,7 +489,6 @@ function updateHistoryButtons(data) {
   if (typeof data.canRedo === 'boolean') $('btnRedo').disabled = !data.canRedo;
 }
 
-// ── Worker messages ──
 worker.onmessage = (e) => {
   const { type } = e.data;
   switch (type) {
@@ -548,7 +569,6 @@ worker.onmessage = (e) => {
   }
 };
 
-// ── File lokal ──
 $('btnOpen').onclick = () => fileInput.click();
 $('btnOpenEmpty').onclick = () => fileInput.click();
 
@@ -563,7 +583,6 @@ fileInput.onchange = async () => {
   fileInput.value = '';
 };
 
-// ── Rail halaman ──
 function buildPageRail() {
   pageRail.innerHTML = '';
   for (let i = 0; i < pageCount; i++) {
@@ -601,7 +620,6 @@ function renderPage(pageIndex) {
   worker.postMessage({ type: 'render', pageIndex, scale });
 }
 
-// ── Render halaman selesai ──
 function onPageRendered(data) {
   editingText = false;
   const old = viewport.querySelector('.page-wrap');
@@ -685,7 +703,6 @@ function onPageRendered(data) {
   setStatus(`Halaman ${data.pageIndex + 1}`);
 }
 
-// ── Konversi koordinat ──
 function screenToPdf(cx, cy) {
   const m = new DOMMatrix(viewportInfo.viewportTransform);
   const inv = m.inverse();
@@ -693,7 +710,6 @@ function screenToPdf(cx, cy) {
   return { x: p.x, y: p.y };
 }
 
-// ── Edit teks yang sudah ada ──
 function openExistingTextEditor(item) {
   if (editingText || !pageWrap) return;
   editingText = true;
@@ -759,7 +775,6 @@ function openExistingTextEditor(item) {
   };
 }
 
-// ── Tambah teks baru ──
 function openNewTextEditor(cx, cy) {
   if (editingText || !pageWrap) return;
   const pdfPt = screenToPdf(cx, cy);
@@ -784,6 +799,7 @@ function openNewTextEditor(cx, cy) {
     editingText = false;
     if (!val) return;
 
+    const pageRot = viewportInfo.rotation || 0;
     worker.postMessage({
       type: 'add-text',
       pageIndex: currentPage,
@@ -795,7 +811,7 @@ function openNewTextEditor(cx, cy) {
         color: $('propColor').value,
         bold: textBold,
         italic: textItalic,
-        rotationDeg: viewportInfo.rotation || 0,
+        rotationDeg: -pageRot,
       },
     });
   };
@@ -807,7 +823,6 @@ function openNewTextEditor(cx, cy) {
   };
 }
 
-// ── Overlay preview ──
 function getOverlayImage(dataUrl) {
   if (!dataUrl) return null;
   let img = imageCache.get(dataUrl);
@@ -821,8 +836,16 @@ function getOverlayImage(dataUrl) {
 
 function updateOverlayStats() {
   const o = currentOps || { texts: [], images: [], redactions: [] };
+  const nt = (o.texts || []).length;
+  const ni = (o.images || []).length;
+  const nr = (o.redactions || []).length;
   $('overlayStats').textContent =
-    `Teks: ${(o.texts || []).length} · Gambar: ${(o.images || []).length} · Tutup: ${(o.redactions || []).length}`;
+    `Teks: ${nt} · Gambar: ${ni} · Tutup: ${nr}`;
+  if (pageCount > 0) {
+    $('btnDelLastText').disabled = nt === 0;
+    $('btnDelLastImage').disabled = ni === 0;
+    $('btnClearOverlays').disabled = (nt + ni + nr) === 0;
+  }
 }
 
 function drawOverlayCanvas() {
@@ -834,7 +857,6 @@ function drawOverlayCanvas() {
   const m = new DOMMatrix(viewportInfo.viewportTransform);
   const ops = currentOps || { texts: [], images: [], redactions: [] };
 
-  // Redaksi
   for (const r of ops.redactions || []) {
     const p0 = m.transformPoint(new DOMPoint(r.x, r.y));
     ctx.save();
@@ -844,43 +866,63 @@ function drawOverlayCanvas() {
     ctx.restore();
   }
 
-  // Gambar overlay
   for (const imgData of ops.images || []) {
     const imgEl = getOverlayImage(imgData.dataUrl);
     if (!imgEl || !imgEl.complete || !imgEl.naturalWidth) continue;
 
     const center = m.transformPoint(new DOMPoint(imgData.centerX, imgData.centerY));
-    const screenAngle = normAngle((viewportInfo.rotation || 0) - (imgData.rotationDeg || 0));
+    const theta = (imgData.rotationDeg || 0) * Math.PI / 180;
+    const p0 = m.transformPoint(new DOMPoint(imgData.centerX, imgData.centerY));
+    const p1 = m.transformPoint(
+      new DOMPoint(
+        imgData.centerX + Math.cos(theta),
+        imgData.centerY + Math.sin(theta)
+      )
+    );
+    const screenAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+
     const w = imgData.width * scale;
     const h = imgData.height * scale;
 
     ctx.save();
     ctx.translate(center.x, center.y);
-    ctx.rotate(screenAngle * Math.PI / 180);
+    ctx.rotate(screenAngle);
     ctx.drawImage(imgEl, -w / 2, -h / 2, w, h);
     ctx.restore();
   }
 
-  // Teks overlay
   for (const t of ops.texts || []) {
-    const sp = m.transformPoint(new DOMPoint(t.x, t.y));
-    const screenAngle = normAngle((viewportInfo.rotation || 0) - (t.rotationDeg || 0));
+    const theta = (t.rotationDeg || 0) * Math.PI / 180;
+    const p0 = m.transformPoint(new DOMPoint(t.x, t.y));
+    const p1 = m.transformPoint(
+      new DOMPoint(t.x + Math.cos(theta), t.y + Math.sin(theta))
+    );
+    const screenAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+
     const fs = (t.fontSize || 12) * scale;
-    const lineH = (t.fontSize || 12) * 1.3 * scale;
+    const lineH = (t.fontSize || 12) * 1.3;
     const lines = (t.text || '').split('\n');
 
     ctx.save();
-    ctx.translate(sp.x, sp.y);
-    ctx.rotate(screenAngle * Math.PI / 180);
     ctx.font = `${t.italic ? 'italic ' : ''}${t.bold ? 'bold ' : ''}${fs}px Helvetica, Arial, sans-serif`;
     ctx.fillStyle = t.color || '#223b54';
     ctx.textBaseline = 'alphabetic';
-    lines.forEach((line, i) => ctx.fillText(line, 0, i * lineH));
+
+    lines.forEach((line, i) => {
+      const lx = t.x + i * Math.sin(theta) * lineH;
+      const ly = t.y - i * Math.cos(theta) * lineH;
+      const sp = m.transformPoint(new DOMPoint(lx, ly));
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.rotate(screenAngle);
+      ctx.fillText(line, 0, 0);
+      ctx.restore();
+    });
+
     ctx.restore();
   }
 }
 
-// ── Tool ──
 function setTool(t) {
   tool = t;
   viewport.classList.toggle('tool-text', t === 'text');
@@ -928,7 +970,7 @@ $('btnToolImage').onclick = () => {
             centerY: centerPdf.y,
             width: w,
             height: h,
-            rotationDeg: viewportInfo.rotation || 0,
+            rotationDeg: -(viewportInfo.rotation || 0),
             dataUrl,
           },
         });
@@ -943,7 +985,6 @@ $('btnToolImage').onclick = () => {
   input.click();
 };
 
-// ── Bold / Italic ──
 $('btnBold').onclick = () => {
   textBold = !textBold;
   $('btnBold').classList.toggle('active', textBold);
@@ -954,7 +995,6 @@ $('btnItalic').onclick = () => {
   $('btnItalic').classList.toggle('active', textItalic);
 };
 
-// ── Overlay actions ──
 $('btnDelLastText').onclick = () => {
   worker.postMessage({ type: 'delete-overlay', pageIndex: currentPage, kind: 'texts' });
 };
@@ -967,7 +1007,6 @@ $('btnClearOverlays').onclick = () => {
   worker.postMessage({ type: 'clear-overlays', pageIndex: currentPage });
 };
 
-// ── Halaman ──
 $('btnPrev').onclick = () => goPage(currentPage - 1);
 $('btnNext').onclick = () => goPage(currentPage + 1);
 
@@ -992,11 +1031,9 @@ $('btnRemoveImages').onclick = () => {
   worker.postMessage({ type: 'remove-embedded-images', pageIndex: currentPage });
 };
 
-// ── Undo / Redo ──
 $('btnUndo').onclick = () => worker.postMessage({ type: 'undo' });
 $('btnRedo').onclick = () => worker.postMessage({ type: 'redo' });
 
-// ── Ekspor lokal ──
 $('btnExport').onclick = () => {
   setStatus('Mengekspor PDF…');
   worker.postMessage({ type: 'export', target: 'download' });
@@ -1012,7 +1049,6 @@ function downloadBytes(bytes, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-// ── Cloud R2 ──
 $('btnSaveCloud').onclick = () => {
   if (!pageCount) return;
   setStatus('Mengekspor untuk Cloud…');
@@ -1116,7 +1152,6 @@ async function loadCloudFiles() {
   }
 }
 
-// ── Tema ──
 $('btnTheme').onclick = () => {
   document.body.dataset.theme = document.body.dataset.theme === 'light' ? 'dark' : 'light';
 };
