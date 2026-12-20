@@ -3,9 +3,9 @@
 // Render PDF (pdf.js) + Edit PDF (pdf-lib) + overlay ops
 // ============================================================
 
-importScripts(
-  './vendor/pdf.min.js',
-  './vendor/pdf-lib.min.js'
+iimportScripts('./vendor/pdf.min.js', './vendor/pdf-lib.min.js');
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  new URL('./vendor/pdf.worker.min.js', self.location.href).href;
 );
 
 // Nested worker diarahkan ke file lokal satu origin (bukan CDN)
