@@ -1,1 +1,1127 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF Workbench</title>
+<style>
+  :root {
+    --bg-window: #f5f7fa;
+    --bg-panel: #ffffff;
+    --bg-panel-alt: #f4f6f9;
+    --bg-canvas: #e6ebf1;
+    --border: #dbe3ec;
+    --text: #223b54;
+    --text-secondary: #526171;
+    --accent: #146bca;
+    --accent-soft: #e8f1fb;
+    --radius: 6px;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  [data-theme="dark"] {
+    --bg-window: #0b1220;
+    --bg-panel: #16202e;
+    --bg-panel-alt: #111a26;
+    --bg-canvas: #0e1622;
+    --border: #2b3a4d;
+    --text: #e6edf5;
+    --text-secondary: #9db0c3;
+    --accent: #5aa2e8;
+    --accent-soft: #1a2d42;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: var(--bg-window);
+    color: var(--text);
+    height: 100vh;
+    display: grid;
+    grid-template-rows: 44px 1fr;
+    overflow: hidden;
+    font-size: 14px;
+  }
 
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .brand {
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+    margin-right: 8px;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .brand span { color: var(--text); font-weight: 400; }
+  .spacer { flex: 1; }
+  .btn {
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text);
+    border-radius: var(--radius);
+    cursor: pointer;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background .12s, border-color .12s;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--bg-panel-alt); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn.ghost { border-color: transparent; background: transparent; }
+  .btn.ghost:hover { background: var(--bg-panel-alt); }
+  .btn:disabled { opacity: .4; pointer-events: none; }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+  .main {
+    display: grid;
+    grid-template-columns: 140px 1fr 250px;
+    min-height: 0;
+  }
+
+  .page-rail {
+    background: var(--bg-panel-alt);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .thumb {
+    background: var(--bg-panel);
+    border: 2px solid transparent;
+    border-radius: var(--radius);
+    cursor: pointer;
+    position: relative;
+    aspect-ratio: 3 / 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    font-size: 12px;
+    user-select: none;
+  }
+  .thumb.selected { border-color: var(--accent); color: var(--accent); }
+  .thumb .page-num {
+    position: absolute;
+    bottom: 4px;
+    right: 6px;
+    font-size: 11px;
+    background: rgba(0,0,0,.12);
+    padding: 0 5px;
+    border-radius: 3px;
+  }
+  .thumb .thumb-label { font-weight: 600; font-size: 13px; }
+
+  .viewport {
+    background: var(--bg-canvas);
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 24px 48px;
+    position: relative;
+  }
+  .viewport.tool-text .page-wrap { cursor: crosshair; }
+  .page-wrap {
+    position: relative;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.06);
+    border-radius: 2px;
+    flex: 0 0 auto;
+  }
+  .base-canvas { display: block; }
+  .overlay-canvas {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .text-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .text-hit {
+    position: absolute;
+    pointer-events: none;
+    border-radius: 2px;
+  }
+  .viewport.tool-text .text-hit {
+    pointer-events: auto;
+    cursor: text;
+  }
+  .viewport.tool-text .text-hit:hover {
+    background: rgba(20,107,202,.12);
+  }
+
+  .inline-editor {
+    position: absolute;
+    z-index: 20;
+    border: 1.5px solid var(--accent);
+    background: #fff;
+    color: #223b54;
+    font-family: var(--font);
+    resize: none;
+    outline: none;
+    padding: 2px 4px;
+    border-radius: 3px;
+    line-height: 1.35;
+    min-width: 60px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.12);
+  }
+
+  .inspector {
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .inspector h3 {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .field label { font-size: 12px; color: var(--text-secondary); }
+  .field input, .field select {
+    height: 30px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel-alt);
+    color: var(--text);
+    border-radius: var(--radius);
+    padding: 0 8px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .field input[type="color"] { padding: 2px; width: 48px; height: 30px; cursor: pointer; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row .field { flex: 1; margin-bottom: 0; }
+  .divider { height: 1px; background: var(--border); margin: 4px 0; }
+  .hint { font-size: 11px; color: var(--text-secondary); line-height: 1.5; margin-top: 6px; }
+
+  .statusbar {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    height: 28px;
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    z-index: 40;
+  }
+  .statusbar .page-ctl { display: flex; align-items: center; gap: 6px; }
+  .statusbar .page-ctl input {
+    width: 40px; height: 22px; text-align: center;
+    border: 1px solid var(--border);
+    background: var(--bg-panel-alt);
+    color: var(--text);
+    border-radius: 4px;
+    font-size: 12px;
+  }
+
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 60vh;
+    gap: 12px;
+    color: var(--text-secondary);
+    text-align: center;
+  }
+  .empty h2 { font-size: 20px; font-weight: 600; color: var(--text); }
+  .empty p { font-size: 13px; max-width: 360px; line-height: 1.6; }
+
+  .modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.45);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal.show { display: flex; }
+  .modal-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    width: min(560px, 100%);
+    max-height: 80vh;
+    overflow: auto;
+  }
+  .modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .modal-head h2 { font-size: 16px; }
+  .cloud-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    margin-bottom: 8px;
+  }
+  .cloud-item .meta { flex: 1; min-width: 0; }
+  .cloud-item .name {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cloud-item .sub { font-size: 11px; color: var(--text-secondary); }
+
+  @media (max-width: 900px) {
+    .main { grid-template-columns: 100px 1fr 0; }
+    .inspector { display: none; }
+  }
+</style>
+</head>
+<body data-theme="light">
+
+<div class="topbar">
+  <div class="brand">PDF<span>Workbench</span></div>
+  <button class="btn ghost" id="btnOpen">Buka</button>
+  <button class="btn ghost" id="btnExport" disabled>Ekspor</button>
+  <button class="btn ghost" id="btnSaveCloud" disabled>☁ Simpan ke Cloud</button>
+  <button class="btn ghost" id="btnLoadCloud">☁ Berkas Cloud</button>
+  <div class="spacer"></div>
+  <button class="btn ghost" id="btnToolSelect" disabled>Pilih</button>
+  <button class="btn ghost" id="btnToolText" disabled>Teks</button>
+  <button class="btn ghost" id="btnToolImage" disabled>Gambar</button>
+  <button class="btn ghost" id="btnUndo" title="Undo" disabled>↶</button>
+  <button class="btn ghost" id="btnRedo" title="Redo" disabled>↷</button>
+  <button class="btn ghost" id="btnTheme" title="Ganti tema">◐</button>
+</div>
+
+<div class="main">
+  <aside class="page-rail" id="pageRail"></aside>
+
+  <section class="viewport" id="viewport">
+    <div class="empty" id="emptyState">
+      <h2>Buka sebuah PDF</h2>
+      <p>Semua edit berjalan lokal di browser Anda. Cloud R2 hanya dipakai saat Anda menekan Simpan/Buka Cloud.</p>
+      <button class="btn primary" id="btnOpenEmpty">Pilih file</button>
+    </div>
+  </section>
+
+  <aside class="inspector" id="inspector">
+    <div>
+      <h3>Gaya teks baru</h3>
+      <div class="field">
+        <label>Ukuran font</label>
+        <input type="number" id="propFontSize" value="12" min="6" max="72">
+      </div>
+      <div class="field">
+        <label>Warna</label>
+        <input type="color" id="propColor" value="#223b54">
+      </div>
+      <div class="row">
+        <button class="btn" id="btnBold" style="flex:1">B</button>
+        <button class="btn" id="btnItalic" style="flex:1">I</button>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div>
+      <h3>Overlay halaman ini</h3>
+      <div id="overlayStats" class="hint" style="margin:0 0 8px 0;">Teks: 0 · Gambar: 0 · Tutup: 0</div>
+      <button class="btn" id="btnDelLastText" style="width:100%;margin-bottom:6px;" disabled>Hapus teks overlay terakhir</button>
+      <button class="btn" id="btnDelLastImage" style="width:100%;margin-bottom:6px;" disabled>Hapus gambar overlay terakhir</button>
+      <button class="btn" id="btnClearOverlays" style="width:100%;" disabled>Hapus semua overlay halaman ini</button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div>
+      <h3>Halaman</h3>
+      <div class="row">
+        <button class="btn" id="btnRotateL" style="flex:1" title="Putar 90° kiri" disabled>↺</button>
+        <button class="btn" id="btnRotateR" style="flex:1" title="Putar 90° kanan" disabled>↻</button>
+      </div>
+      <div style="height:6px"></div>
+      <button class="btn" id="btnDeletePage" style="width:100%;margin-bottom:6px;" disabled>Hapus halaman ini</button>
+      <button class="btn" id="btnInsertPage" style="width:100%;" disabled>Sisipkan halaman kosong setelah ini</button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div>
+      <h3>Gambar asli di PDF</h3>
+      <button class="btn" id="btnRemoveImages" style="width:100%;" disabled>Hapus gambar XObject halaman ini</button>
+      <p class="hint">
+        Menghapus entri gambar XObject dari halaman ini. Jika gambar juga direferensi langsung oleh content stream, hasilnya bisa kosong/tertutup otomatis.
+      </p>
+    </div>
+  </aside>
+</div>
+
+<div class="modal" id="cloudModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Berkas di Cloud (R2)</h2>
+      <button class="btn ghost" id="cloudClose">✕</button>
+    </div>
+    <div id="cloudList">Memuat…</div>
+  </div>
+</div>
+
+<div class="statusbar">
+  <div class="page-ctl">
+    <button class="btn ghost" id="btnPrev" style="height:22px;padding:0 6px" disabled>‹</button>
+    <input type="number" id="pageInput" value="1" min="1" disabled>
+    <span id="pageTotal">/ 0</span>
+    <button class="btn ghost" id="btnNext" style="height:22px;padding:0 6px" disabled>›</button>
+  </div>
+  <div class="spacer" style="flex:1"></div>
+  <span id="statusText">Siap</span>
+</div>
+
+<input type="file" id="fileInput" accept="application/pdf" hidden>
+
+<script>
+const worker = new Worker('./pdf-worker.js');
+
+const $ = id => document.getElementById(id);
+const viewport = $('viewport');
+const pageRail = $('pageRail');
+const fileInput = $('fileInput');
+const emptyState = $('emptyState');
+const cloudModal = $('cloudModal');
+const cloudList = $('cloudList');
+
+let pageCount = 0;
+let currentPage = 0;
+let scale = 1.5;
+let tool = 'select';
+let pageWrap = null;
+let overlayCanvas = null;
+let overlayCtx = null;
+let viewportInfo = null;
+let textItemsCache = [];
+let currentOps = { texts: [], images: [], redactions: [] };
+let editingText = false;
+let currentFileName = 'document.pdf';
+let textBold = false;
+let textItalic = false;
+const imageCache = new Map();
+
+function setStatus(msg) {
+  $('statusText').textContent = msg;
+}
+
+function normAngle(a) {
+  return ((a % 360) + 360) % 360;
+}
+
+function enableTools(on) {
+  [
+    'btnExport', 'btnSaveCloud', 'btnToolSelect', 'btnToolText', 'btnToolImage',
+    'btnPrev', 'btnNext', 'btnRotateL', 'btnRotateR', 'btnDeletePage',
+    'btnInsertPage', 'btnRemoveImages', 'btnDelLastText', 'btnDelLastImage',
+    'btnClearOverlays'
+  ].forEach(id => {
+    const el = $(id);
+    if (el) el.disabled = !on;
+  });
+  $('pageInput').disabled = !on;
+}
+
+function updateHistoryButtons(data) {
+  if (!data) return;
+  if (typeof data.canUndo === 'boolean') $('btnUndo').disabled = !data.canUndo;
+  if (typeof data.canRedo === 'boolean') $('btnRedo').disabled = !data.canRedo;
+}
+
+// ── Worker messages ──
+worker.onmessage = (e) => {
+  const { type } = e.data;
+  switch (type) {
+    case 'loaded':
+      pageCount = e.data.pageCount;
+      $('pageTotal').textContent = `/ ${pageCount}`;
+      $('pageInput').max = pageCount;
+      emptyState.style.display = 'none';
+      enableTools(true);
+      buildPageRail();
+      currentPage = 0;
+      renderPage(0);
+      break;
+
+    case 'rendered':
+      onPageRendered(e.data);
+      break;
+
+    case 'ops-updated':
+      currentOps = e.data.ops || { texts: [], images: [], redactions: [] };
+      updateOverlayStats();
+      drawOverlayCanvas();
+      updateHistoryButtons(e.data);
+      break;
+
+    case 'structure-updated': {
+      pageCount = e.data.pageCount;
+      $('pageTotal').textContent = `/ ${pageCount}`;
+      $('pageInput').max = pageCount;
+      buildPageRail();
+      currentPage = Math.max(0, Math.min(e.data.pageIndex ?? currentPage, pageCount - 1));
+      highlightThumb();
+      $('pageInput').value = currentPage + 1;
+      renderPage(currentPage);
+      break;
+    }
+
+    case 'images-removed':
+      setStatus(`${e.data.removed} objek gambar dihapus`);
+      renderPage(e.data.pageIndex);
+      break;
+
+    case 'exported': {
+      const bytes = new Uint8Array(e.data.bytes);
+      if (e.data.target === 'cloud') {
+        uploadBytesToCloud(bytes, currentFileName);
+      } else {
+        downloadBytes(bytes, currentFileName.replace(/\.pdf$/i, '') + '-edited.pdf');
+        setStatus('Ekspor selesai');
+      }
+      break;
+    }
+
+    case 'restored':
+      pageCount = e.data.pageCount;
+      $('pageTotal').textContent = `/ ${pageCount}`;
+      $('pageInput').max = pageCount;
+      buildPageRail();
+      currentPage = Math.max(0, Math.min(currentPage, pageCount - 1));
+      highlightThumb();
+      $('pageInput').value = currentPage + 1;
+      renderPage(currentPage);
+      setStatus('Riwayat dipulihkan');
+      break;
+
+    case 'history-updated':
+      updateHistoryButtons(e.data);
+      break;
+
+    case 'info':
+      setStatus(e.data.message);
+      break;
+
+    case 'error':
+      setStatus('Error: ' + e.data.message);
+      console.error(e.data);
+      break;
+  }
+};
+
+// ── File lokal ──
+$('btnOpen').onclick = () => fileInput.click();
+$('btnOpenEmpty').onclick = () => fileInput.click();
+
+fileInput.onchange = async () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  currentFileName = file.name || 'document.pdf';
+  emptyState.style.display = 'none';
+  setStatus('Memuat PDF…');
+  const buf = await file.arrayBuffer();
+  worker.postMessage({ type: 'load', buffer: buf }, [buf]);
+  fileInput.value = '';
+};
+
+// ── Rail halaman ──
+function buildPageRail() {
+  pageRail.innerHTML = '';
+  for (let i = 0; i < pageCount; i++) {
+    const div = document.createElement('div');
+    div.className = 'thumb' + (i === currentPage ? ' selected' : '');
+    div.dataset.index = i;
+    div.innerHTML = `<span class="thumb-label">${i + 1}</span><span class="page-num">Hal</span>`;
+    div.onclick = () => {
+      currentPage = i;
+      renderPage(i);
+    };
+    pageRail.appendChild(div);
+  }
+  highlightThumb();
+}
+
+function highlightThumb() {
+  pageRail.querySelectorAll('.thumb').forEach((t, i) => {
+    t.classList.toggle('selected', i === currentPage);
+  });
+}
+
+function goPage(i) {
+  if (i < 0 || i >= pageCount) return;
+  currentPage = i;
+  renderPage(i);
+}
+
+function renderPage(pageIndex) {
+  if (pageIndex < 0 || pageIndex >= pageCount) return;
+  currentPage = pageIndex;
+  $('pageInput').value = pageIndex + 1;
+  highlightThumb();
+  setStatus('Merender…');
+  worker.postMessage({ type: 'render', pageIndex, scale });
+}
+
+// ── Render halaman selesai ──
+function onPageRendered(data) {
+  editingText = false;
+  const old = viewport.querySelector('.page-wrap');
+  if (old) old.remove();
+
+  const wrap = document.createElement('div');
+  wrap.className = 'page-wrap';
+  wrap.style.width = data.width + 'px';
+  wrap.style.height = data.height + 'px';
+
+  const base = document.createElement('canvas');
+  base.className = 'base-canvas';
+  base.width = data.width;
+  base.height = data.height;
+  base.getContext('2d').drawImage(data.bitmap, 0, 0);
+  data.bitmap.close?.();
+  wrap.appendChild(base);
+
+  const ov = document.createElement('canvas');
+  ov.className = 'overlay-canvas';
+  ov.width = data.width;
+  ov.height = data.height;
+  ov.style.width = data.width + 'px';
+  ov.style.height = data.height + 'px';
+  wrap.appendChild(ov);
+
+  const textLayer = document.createElement('div');
+  textLayer.className = 'text-layer';
+  textLayer.style.width = data.width + 'px';
+  textLayer.style.height = data.height + 'px';
+  wrap.appendChild(textLayer);
+
+  pageWrap = wrap;
+  overlayCanvas = ov;
+  overlayCtx = ov.getContext('2d');
+  viewportInfo = data;
+  textItemsCache = data.textItems || [];
+  currentOps = data.ops || { texts: [], images: [], redactions: [] };
+
+  const m = new DOMMatrix(data.viewportTransform);
+
+  textItemsCache.forEach(item => {
+    const corners = [
+      new DOMPoint(item.bbox.minX, item.bbox.minY),
+      new DOMPoint(item.bbox.maxX, item.bbox.minY),
+      new DOMPoint(item.bbox.minX, item.bbox.maxY),
+      new DOMPoint(item.bbox.maxX, item.bbox.maxY),
+    ].map(p => m.transformPoint(p));
+
+    const minX = Math.min(...corners.map(p => p.x));
+    const maxX = Math.max(...corners.map(p => p.x));
+    const minY = Math.min(...corners.map(p => p.y));
+    const maxY = Math.max(...corners.map(p => p.y));
+
+    const hit = document.createElement('div');
+    hit.className = 'text-hit';
+    hit.style.left = minX + 'px';
+    hit.style.top = minY + 'px';
+    hit.style.width = Math.max(maxX - minX, 18) + 'px';
+    hit.style.height = Math.max(maxY - minY, 14) + 'px';
+
+    hit.onclick = (ev) => {
+      if (tool !== 'text') return;
+      ev.stopPropagation();
+      openExistingTextEditor(item);
+    };
+
+    textLayer.appendChild(hit);
+  });
+
+  wrap.onclick = (ev) => {
+    if (tool !== 'text' || editingText) return;
+    if (ev.target.closest('.text-hit') || ev.target.closest('.inline-editor')) return;
+    const rect = wrap.getBoundingClientRect();
+    openNewTextEditor(ev.clientX - rect.left, ev.clientY - rect.top);
+  };
+
+  viewport.appendChild(wrap);
+  updateOverlayStats();
+  drawOverlayCanvas();
+  setStatus(`Halaman ${data.pageIndex + 1}`);
+}
+
+// ── Konversi koordinat ──
+function screenToPdf(cx, cy) {
+  const m = new DOMMatrix(viewportInfo.viewportTransform);
+  const inv = m.inverse();
+  const p = inv.transformPoint(new DOMPoint(cx, cy));
+  return { x: p.x, y: p.y };
+}
+
+// ── Edit teks yang sudah ada ──
+function openExistingTextEditor(item) {
+  if (editingText || !pageWrap) return;
+  editingText = true;
+
+  const m = new DOMMatrix(viewportInfo.viewportTransform);
+  const c1 = m.transformPoint(new DOMPoint(item.bbox.minX, item.bbox.minY));
+  const c2 = m.transformPoint(new DOMPoint(item.bbox.maxX, item.bbox.maxY));
+  const left = Math.min(c1.x, c2.x);
+  const top = Math.min(c1.y, c2.y);
+  const w = Math.abs(c2.x - c1.x);
+  const h = Math.abs(c2.y - c1.y);
+
+  const ta = document.createElement('textarea');
+  ta.className = 'inline-editor';
+  ta.value = item.str;
+  ta.style.left = Math.max(0, left) + 'px';
+  ta.style.top = Math.max(0, top) + 'px';
+  ta.style.width = Math.max(w + 40, 100) + 'px';
+  ta.style.height = Math.max(h + 10, 24) + 'px';
+  ta.style.fontSize = Math.max((item.fontSize || 12) * scale, 11) + 'px';
+
+  pageWrap.appendChild(ta);
+  ta.focus();
+  ta.select();
+
+  const finish = () => {
+    const newText = ta.value.trim();
+    ta.remove();
+    editingText = false;
+    if (!newText || newText === item.str) return;
+
+    const pad = 1.5;
+    const rect = {
+      x: item.bbox.minX - pad,
+      y: item.bbox.minY - pad,
+      width: (item.bbox.maxX - item.bbox.minX) + pad * 2,
+      height: (item.bbox.maxY - item.bbox.minY) + pad * 2,
+    };
+
+    const overlay = {
+      x: item.x,
+      y: item.y,
+      text: newText,
+      fontSize: item.fontSize || 12,
+      color: $('propColor').value,
+      bold: textBold,
+      italic: textItalic,
+      rotationDeg: item.rotationDeg || 0,
+    };
+
+    worker.postMessage({
+      type: 'replace-text',
+      pageIndex: currentPage,
+      rect,
+      overlay,
+    });
+  };
+
+  ta.onblur = finish;
+  ta.onkeydown = (ev) => {
+    if (ev.key === 'Escape') { ta.value = item.str; ta.blur(); }
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); ta.blur(); }
+  };
+}
+
+// ── Tambah teks baru ──
+function openNewTextEditor(cx, cy) {
+  if (editingText || !pageWrap) return;
+  const pdfPt = screenToPdf(cx, cy);
+  editingText = true;
+
+  const fs = Math.max(parseFloat($('propFontSize').value) || 12, 6);
+  const ta = document.createElement('textarea');
+  ta.className = 'inline-editor';
+  ta.placeholder = 'Ketik teks…';
+  ta.style.left = cx + 'px';
+  ta.style.top = Math.max(0, cy - fs * scale) + 'px';
+  ta.style.width = '200px';
+  ta.style.height = Math.max(fs * scale * 1.6, 26) + 'px';
+  ta.style.fontSize = (fs * scale) + 'px';
+
+  pageWrap.appendChild(ta);
+  ta.focus();
+
+  const finish = () => {
+    const val = ta.value.trim();
+    ta.remove();
+    editingText = false;
+    if (!val) return;
+
+    worker.postMessage({
+      type: 'add-text',
+      pageIndex: currentPage,
+      overlay: {
+        x: pdfPt.x,
+        y: pdfPt.y,
+        text: val,
+        fontSize: fs,
+        color: $('propColor').value,
+        bold: textBold,
+        italic: textItalic,
+        rotationDeg: viewportInfo.rotation || 0,
+      },
+    });
+  };
+
+  ta.onblur = finish;
+  ta.onkeydown = (ev) => {
+    if (ev.key === 'Escape') { ta.value = ''; ta.blur(); }
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); ta.blur(); }
+  };
+}
+
+// ── Overlay preview ──
+function getOverlayImage(dataUrl) {
+  if (!dataUrl) return null;
+  let img = imageCache.get(dataUrl);
+  if (img) return img;
+  img = new Image();
+  img.onload = () => drawOverlayCanvas();
+  img.src = dataUrl;
+  imageCache.set(dataUrl, img);
+  return img;
+}
+
+function updateOverlayStats() {
+  const o = currentOps || { texts: [], images: [], redactions: [] };
+  $('overlayStats').textContent =
+    `Teks: ${(o.texts || []).length} · Gambar: ${(o.images || []).length} · Tutup: ${(o.redactions || []).length}`;
+}
+
+function drawOverlayCanvas() {
+  if (!overlayCanvas || !overlayCtx || !viewportInfo) return;
+  const ctx = overlayCtx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+  const m = new DOMMatrix(viewportInfo.viewportTransform);
+  const ops = currentOps || { texts: [], images: [], redactions: [] };
+
+  // Redaksi
+  for (const r of ops.redactions || []) {
+    const p0 = m.transformPoint(new DOMPoint(r.x, r.y));
+    ctx.save();
+    ctx.setTransform(m.a, m.b, m.c, m.d, p0.x, p0.y);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, r.width, r.height);
+    ctx.restore();
+  }
+
+  // Gambar overlay
+  for (const imgData of ops.images || []) {
+    const imgEl = getOverlayImage(imgData.dataUrl);
+    if (!imgEl || !imgEl.complete || !imgEl.naturalWidth) continue;
+
+    const center = m.transformPoint(new DOMPoint(imgData.centerX, imgData.centerY));
+    const screenAngle = normAngle((viewportInfo.rotation || 0) - (imgData.rotationDeg || 0));
+    const w = imgData.width * scale;
+    const h = imgData.height * scale;
+
+    ctx.save();
+    ctx.translate(center.x, center.y);
+    ctx.rotate(screenAngle * Math.PI / 180);
+    ctx.drawImage(imgEl, -w / 2, -h / 2, w, h);
+    ctx.restore();
+  }
+
+  // Teks overlay
+  for (const t of ops.texts || []) {
+    const sp = m.transformPoint(new DOMPoint(t.x, t.y));
+    const screenAngle = normAngle((viewportInfo.rotation || 0) - (t.rotationDeg || 0));
+    const fs = (t.fontSize || 12) * scale;
+    const lineH = (t.fontSize || 12) * 1.3 * scale;
+    const lines = (t.text || '').split('\n');
+
+    ctx.save();
+    ctx.translate(sp.x, sp.y);
+    ctx.rotate(screenAngle * Math.PI / 180);
+    ctx.font = `${t.italic ? 'italic ' : ''}${t.bold ? 'bold ' : ''}${fs}px Helvetica, Arial, sans-serif`;
+    ctx.fillStyle = t.color || '#223b54';
+    ctx.textBaseline = 'alphabetic';
+    lines.forEach((line, i) => ctx.fillText(line, 0, i * lineH));
+    ctx.restore();
+  }
+}
+
+// ── Tool ──
+function setTool(t) {
+  tool = t;
+  viewport.classList.toggle('tool-text', t === 'text');
+  $('btnToolSelect').classList.toggle('active', t === 'select');
+  $('btnToolText').classList.toggle('active', t === 'text');
+  $('btnToolImage').classList.toggle('active', t === 'image');
+}
+
+$('btnToolSelect').onclick = () => setTool('select');
+$('btnToolText').onclick = () => setTool('text');
+
+$('btnToolImage').onclick = () => {
+  setTool('image');
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/png,image/jpeg';
+
+  input.onchange = () => {
+    const file = input.files[0];
+    if (!file || !pageWrap || !viewportInfo) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        const rect = pageWrap.getBoundingClientRect();
+        const centerPdf = screenToPdf(rect.width / 2, rect.height / 2);
+        const pageW = viewportInfo.pageWidth;
+        const pageH = viewportInfo.pageHeight;
+        const maxW = pageW * 0.6;
+        const maxH = pageH * 0.6;
+
+        let w = img.naturalWidth;
+        let h = img.naturalHeight;
+        const ratio = Math.min(maxW / w, maxH / h, 1);
+        w *= ratio;
+        h *= ratio;
+
+        worker.postMessage({
+          type: 'add-image',
+          pageIndex: currentPage,
+          image: {
+            centerX: centerPdf.x,
+            centerY: centerPdf.y,
+            width: w,
+            height: h,
+            rotationDeg: viewportInfo.rotation || 0,
+            dataUrl,
+          },
+        });
+        setStatus('Gambar overlay ditambahkan');
+        setTool('select');
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  input.click();
+};
+
+// ── Bold / Italic ──
+$('btnBold').onclick = () => {
+  textBold = !textBold;
+  $('btnBold').classList.toggle('active', textBold);
+};
+
+$('btnItalic').onclick = () => {
+  textItalic = !textItalic;
+  $('btnItalic').classList.toggle('active', textItalic);
+};
+
+// ── Overlay actions ──
+$('btnDelLastText').onclick = () => {
+  worker.postMessage({ type: 'delete-overlay', pageIndex: currentPage, kind: 'texts' });
+};
+
+$('btnDelLastImage').onclick = () => {
+  worker.postMessage({ type: 'delete-overlay', pageIndex: currentPage, kind: 'images' });
+};
+
+$('btnClearOverlays').onclick = () => {
+  worker.postMessage({ type: 'clear-overlays', pageIndex: currentPage });
+};
+
+// ── Halaman ──
+$('btnPrev').onclick = () => goPage(currentPage - 1);
+$('btnNext').onclick = () => goPage(currentPage + 1);
+
+$('pageInput').onchange = () => {
+  const n = parseInt($('pageInput').value, 10) - 1;
+  if (n >= 0 && n < pageCount) goPage(n);
+};
+
+$('btnRotateL').onclick = () => worker.postMessage({ type: 'rotate', pageIndex: currentPage, delta: -90 });
+$('btnRotateR').onclick = () => worker.postMessage({ type: 'rotate', pageIndex: currentPage, delta: 90 });
+
+$('btnDeletePage').onclick = () => {
+  if (pageCount <= 1) return setStatus('Minimal harus ada satu halaman');
+  worker.postMessage({ type: 'delete-page', pageIndex: currentPage });
+};
+
+$('btnInsertPage').onclick = () => {
+  worker.postMessage({ type: 'insert-page', afterIndex: currentPage });
+};
+
+$('btnRemoveImages').onclick = () => {
+  worker.postMessage({ type: 'remove-embedded-images', pageIndex: currentPage });
+};
+
+// ── Undo / Redo ──
+$('btnUndo').onclick = () => worker.postMessage({ type: 'undo' });
+$('btnRedo').onclick = () => worker.postMessage({ type: 'redo' });
+
+// ── Ekspor lokal ──
+$('btnExport').onclick = () => {
+  setStatus('Mengekspor PDF…');
+  worker.postMessage({ type: 'export', target: 'download' });
+};
+
+function downloadBytes(bytes, filename) {
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'edited.pdf';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+// ── Cloud R2 ──
+$('btnSaveCloud').onclick = () => {
+  if (!pageCount) return;
+  setStatus('Mengekspor untuk Cloud…');
+  worker.postMessage({ type: 'export', target: 'cloud' });
+};
+
+async function uploadBytesToCloud(bytes, filename) {
+  setStatus('Mengunggah ke Cloud…');
+  const safeName = (filename || 'document.pdf').replace(/\.pdf$/i, '') + '-edited.pdf';
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'application/pdf' }), safeName);
+
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Upload gagal');
+    setStatus(`Tersimpan di Cloud: ${data.key}`);
+  } catch (err) {
+    setStatus('Gagal simpan cloud: ' + err.message);
+  }
+}
+
+$('btnLoadCloud').onclick = async () => {
+  cloudModal.classList.add('show');
+  await loadCloudFiles();
+};
+
+$('cloudClose').onclick = () => cloudModal.classList.remove('show');
+cloudModal.onclick = (e) => {
+  if (e.target === cloudModal) cloudModal.classList.remove('show');
+};
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+}
+
+async function loadCloudFiles() {
+  cloudList.textContent = 'Memuat…';
+  try {
+    const res = await fetch('/api/files');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memuat daftar');
+    const files = data.files || [];
+
+    if (!files.length) {
+      cloudList.textContent = 'Belum ada file di Cloud.';
+      return;
+    }
+
+    cloudList.innerHTML = '';
+    files.forEach(f => {
+      const row = document.createElement('div');
+      row.className = 'cloud-item';
+      row.innerHTML = `
+        <div class="meta">
+          <div class="name">${escapeHtml(f.name)}</div>
+          <div class="sub">${(f.size / 1024).toFixed(1)} KB</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn" data-open="${escapeHtml(f.key)}" style="height:28px;padding:0 10px;font-size:12px;">Buka</button>
+          <button class="btn" data-del="${escapeHtml(f.key)}" style="height:28px;padding:0 10px;font-size:12px;">Hapus</button>
+        </div>
+      `;
+      cloudList.appendChild(row);
+    });
+
+    cloudList.querySelectorAll('[data-open]').forEach(btn => {
+      btn.onclick = async () => {
+        const key = btn.dataset.open;
+        setStatus('Mengunduh dari Cloud…');
+        try {
+          const res = await fetch(`/api/file/${encodeURIComponent(key)}`);
+          if (!res.ok) throw new Error('Gagal unduh');
+          const buf = await res.arrayBuffer();
+          currentFileName = key.split('/').pop() || 'document.pdf';
+          emptyState.style.display = 'none';
+          cloudModal.classList.remove('show');
+          worker.postMessage({ type: 'load', buffer: buf }, [buf]);
+        } catch (err) {
+          setStatus('Gagal buka cloud: ' + err.message);
+        }
+      };
+    });
+
+    cloudList.querySelectorAll('[data-del]').forEach(btn => {
+      btn.onclick = async () => {
+        const key = btn.dataset.del;
+        try {
+          await fetch(`/api/delete/${encodeURIComponent(key)}`, { method: 'DELETE' });
+          btn.closest('.cloud-item')?.remove();
+          setStatus('File cloud dihapus');
+        } catch (err) {
+          setStatus('Gagal hapus: ' + err.message);
+        }
+      };
+    });
+  } catch (err) {
+    cloudList.textContent = 'Error: ' + err.message;
+  }
+}
+
+// ── Tema ──
+$('btnTheme').onclick = () => {
+  document.body.dataset.theme = document.body.dataset.theme === 'light' ? 'dark' : 'light';
+};
+
+enableTools(false);
+</script>
+</body>
+</html>
